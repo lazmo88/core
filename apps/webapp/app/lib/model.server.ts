@@ -355,9 +355,57 @@ function tryParseJsonFromText(raw: string): unknown | undefined {
  * Only runs in the tolerant (proxy/self-hosted) code path — the standard
  * Responses API path is unaffected.
  */
+function normalizeGraphFact(item: unknown): unknown {
+  if (!item || typeof item !== "object" || Array.isArray(item)) return item;
+  const fact = { ...(item as Record<string, unknown>) };
+
+  // subject → source, object → target, fact_text → fact
+  if (fact.subject !== undefined && fact.source === undefined) {
+    fact.source = fact.subject;
+    delete fact.subject;
+  }
+  if (fact.object !== undefined && fact.target === undefined) {
+    fact.target = fact.object;
+    delete fact.object;
+  }
+  if (fact.fact_text !== undefined && fact.fact === undefined) {
+    fact.fact = fact.fact_text;
+    delete fact.fact_text;
+  }
+
+  return fact;
+}
+
+function looksLikeGraphFact(item: unknown): boolean {
+  if (!item || typeof item !== "object" || Array.isArray(item)) return false;
+  const r = item as Record<string, unknown>;
+  return (
+    ("predicate" in r || "source" in r || "subject" in r) &&
+    ("target" in r || "object" in r)
+  );
+}
+
 function normalizeStructuredOutput(obj: unknown): unknown {
+  // Bare array: wrap into expected schema shape based on content
+  if (Array.isArray(obj) && obj.length > 0) {
+    if (obj.every((item) => looksLikeGraphFact(item))) {
+      // Array of graph facts → try wrapping as {facts: [...]} or {graph_facts: [...]}
+      obj = { facts: obj.map(normalizeGraphFact), graph_facts: obj.map(normalizeGraphFact) };
+    } else if (obj.every((item) => typeof item === "string" || (typeof item === "object" && item && "fact" in item))) {
+      obj = { voice_facts: obj.map((item) => (typeof item === "string" ? { fact: item } : item)) };
+    } else {
+      return obj;
+    }
+  }
+
+  // Single unwrapped graph fact object → wrap as array
+  if (!Array.isArray(obj) && looksLikeGraphFact(obj)) {
+    const normalized = normalizeGraphFact(obj);
+    obj = { facts: [normalized], graph_facts: [normalized] };
+  }
+
   if (!obj || typeof obj !== "object" || Array.isArray(obj)) return obj;
-  const record = obj as Record<string, unknown>;
+  const record = { ...(obj as Record<string, unknown>) };
 
   // voice_facts: coerce string[] → {fact: string}[]
   if (Array.isArray(record.voice_facts)) {
@@ -366,28 +414,22 @@ function normalizeStructuredOutput(obj: unknown): unknown {
     );
   }
 
-  // graph_facts: normalize alternate field names
+  // Normalize alternate keys: statements/facts → graph_facts
+  for (const altKey of ["statements", "facts"]) {
+    if (Array.isArray(record[altKey]) && !Array.isArray(record.graph_facts)) {
+      record.graph_facts = record[altKey] as unknown[];
+      delete record[altKey];
+    }
+  }
+
+  // graph_facts: normalize alternate field names in each item
   if (Array.isArray(record.graph_facts)) {
-    record.graph_facts = (record.graph_facts as unknown[]).map((item) => {
-      if (!item || typeof item !== "object" || Array.isArray(item)) return item;
-      const fact = { ...(item as Record<string, unknown>) };
+    record.graph_facts = (record.graph_facts as unknown[]).map(normalizeGraphFact);
+  }
 
-      // subject → source, object → target, fact_text → fact
-      if (fact.subject !== undefined && fact.source === undefined) {
-        fact.source = fact.subject;
-        delete fact.subject;
-      }
-      if (fact.object !== undefined && fact.target === undefined) {
-        fact.target = fact.object;
-        delete fact.object;
-      }
-      if (fact.fact_text !== undefined && fact.fact === undefined) {
-        fact.fact = fact.fact_text;
-        delete fact.fact_text;
-      }
-
-      return fact;
-    });
+  // facts (ClassifyWorldSchema): normalize each item too
+  if (Array.isArray(record.facts)) {
+    record.facts = (record.facts as unknown[]).map(normalizeGraphFact);
   }
 
   return record;
