@@ -137,6 +137,20 @@ Keep the user's complete statement. Do NOT decompose into atomic parts.
 ### Empty extraction is valid:
 Most episodes — especially task execution, coding sessions, and assistant-driven workflows — contain ZERO voice facts. Return an empty array. Do NOT force-extract noise.
 
+## OUTPUT FORMAT
+
+Return a JSON object with this structure:
+\`\`\`json
+{
+  "voice_facts": [
+    {"fact": "Never schedule meetings before 10am"},
+    {"fact": "I walk after lunch, usually 20 minutes"}
+  ]
+}
+\`\`\`
+
+Each voice fact is an object with a "fact" key. For empty extraction: \`{"voice_facts": []}\`
+
 ## EXAMPLES
 
 ### Example 1: Task execution — no voice
