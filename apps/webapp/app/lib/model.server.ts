@@ -343,6 +343,56 @@ function tryParseJsonFromText(raw: string): unknown | undefined {
   }
 }
 
+/**
+ * Normalize common LLM output mismatches before Zod validation.
+ *
+ * Non-OpenAI models in chat_completions mode often produce structurally
+ * correct but slightly misnamed output (e.g. flat string arrays instead of
+ * object arrays, or alternate field names like "subject"/"object" instead
+ * of "source"/"target"). This function coerces known patterns so that
+ * Zod validation succeeds without requiring a repair round-trip.
+ *
+ * Only runs in the tolerant (proxy/self-hosted) code path — the standard
+ * Responses API path is unaffected.
+ */
+function normalizeStructuredOutput(obj: unknown): unknown {
+  if (!obj || typeof obj !== "object" || Array.isArray(obj)) return obj;
+  const record = obj as Record<string, unknown>;
+
+  // voice_facts: coerce string[] → {fact: string}[]
+  if (Array.isArray(record.voice_facts)) {
+    record.voice_facts = (record.voice_facts as unknown[]).map((item) =>
+      typeof item === "string" ? { fact: item } : item,
+    );
+  }
+
+  // graph_facts: normalize alternate field names
+  if (Array.isArray(record.graph_facts)) {
+    record.graph_facts = (record.graph_facts as unknown[]).map((item) => {
+      if (!item || typeof item !== "object" || Array.isArray(item)) return item;
+      const fact = { ...(item as Record<string, unknown>) };
+
+      // subject → source, object → target, fact_text → fact
+      if (fact.subject !== undefined && fact.source === undefined) {
+        fact.source = fact.subject;
+        delete fact.subject;
+      }
+      if (fact.object !== undefined && fact.target === undefined) {
+        fact.target = fact.object;
+        delete fact.object;
+      }
+      if (fact.fact_text !== undefined && fact.fact === undefined) {
+        fact.fact = fact.fact_text;
+        delete fact.fact_text;
+      }
+
+      return fact;
+    });
+  }
+
+  return record;
+}
+
 function needsTolerantParsing(): boolean {
   const openaiConfig = getProviderConfig("openai");
   const apiMode = openaiConfig.apiMode ?? "responses";
@@ -403,7 +453,8 @@ export async function makeStructuredModelCall<T extends z.ZodType>(
     // Fallback: try to recover JSON from error text
     const rawText = extractTextFromError(error);
     const parsed = rawText ? tryParseJsonFromText(rawText) : undefined;
-    const validated = parsed ? schema.safeParse(parsed) : undefined;
+    const normalized = parsed ? normalizeStructuredOutput(parsed) : undefined;
+    const validated = normalized ? schema.safeParse(normalized) : undefined;
 
     if (validated?.success) {
       logger.warn("[Structured] Tolerant output repair: recovered JSON from non-strict model output.", { model, complexity });
@@ -437,7 +488,8 @@ async function structuredCallWithTolerantParsing<T extends z.ZodType>(
   } as any);
 
   const parsed = tryParseJsonFromText(textResult.text);
-  const validated = parsed ? schema.safeParse(parsed) : undefined;
+  const normalized = parsed ? normalizeStructuredOutput(parsed) : undefined;
+  const validated = normalized ? schema.safeParse(normalized) : undefined;
   if (validated?.success) {
     return { object: validated.data, usage: textResult.usage };
   }
@@ -457,7 +509,8 @@ async function structuredCallWithTolerantParsing<T extends z.ZodType>(
   );
 
   const repairedParsed = tryParseJsonFromText(repairResult.text);
-  const repairedValidated = repairedParsed ? schema.safeParse(repairedParsed) : undefined;
+  const repairedNormalized = repairedParsed ? normalizeStructuredOutput(repairedParsed) : undefined;
+  const repairedValidated = repairedNormalized ? schema.safeParse(repairedNormalized) : undefined;
   if (repairedValidated?.success) {
     return { object: repairedValidated.data, usage: repairResult.usage ?? textResult.usage };
   }
