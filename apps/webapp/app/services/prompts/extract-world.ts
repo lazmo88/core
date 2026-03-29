@@ -18,13 +18,13 @@ import { EntityTypes } from "@core/types";
 const GraphFactSchema = z.object({
   source: z
     .string()
-    .describe("Subject entity name"),
+    .describe("Source entity name (the subject of the triple)"),
   predicate: z
     .string()
     .describe("Relationship type"),
   target: z
     .string()
-    .describe("Object entity name or literal value"),
+    .describe("Target entity name or literal value (the object of the triple)"),
   fact: z
     .string()
     .describe("Natural language sentence starting with the subject (source entity). Max 15 words."),
@@ -209,6 +209,23 @@ Key distinctions:
 - Technology vs Product: devs build with it → Technology. Users do work with it → Product.
 - Don't overthink typing — relationships matter more. When ambiguous, use closest fit.
 </entity_types>
+
+## OUTPUT FORMAT
+
+Return a JSON object with this structure:
+\`\`\`json
+{
+  "entities": [
+    {"name": "Dr. Patel", "type": "Person", "attributes": {"role": "Doctor"}}
+  ],
+  "graph_facts": [
+    {"source": "User", "predicate": "has_doctor", "target": "Dr. Patel", "fact": "Dr. Patel is the user's doctor.", "event_date": null}
+  ]
+}
+\`\`\`
+
+Each graph fact uses the keys: "source", "predicate", "target", "fact", "event_date".
+For empty extraction: \`{"entities": [], "graph_facts": []}\`
 
 ## EXAMPLES
 
